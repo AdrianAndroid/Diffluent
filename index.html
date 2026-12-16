@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Diffluent</title>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">±</span><strong>Diffluent</strong></div>
+  <button id="open">打开仓库</button><select id="recent" aria-label="最近仓库"><option value="">最近仓库</option></select>
+  <div class="branch"><label for="base">基准</label><input id="base" list="branches" placeholder="选择分支" autocomplete="off"></div>
+  <span class="arrow">→</span>
+  <div class="branch"><label for="target">目标</label><input id="target" list="targets" placeholder="工作区" autocomplete="off"></div>
+  <datalist id="branches"></datalist><datalist id="targets"></datalist>
+</header>
+<nav aria-label="查看选项">
+  <button id="files" aria-controls="drawer" aria-expanded="false">文件</button><button id="prev" title="上一处改动">↑</button><button id="next" title="下一处改动">↓</button>
+  <span id="repo" title="仓库路径"></span><span class="spacer"></span>
+  <label><input type="checkbox" id="freeze">快照</label><label><input type="checkbox" id="space">忽略空白</label>
+  <select id="mode" aria-label="差异显示方式"><option value="split">并排差异</option><option value="unified">统一差异</option></select>
+  <button id="refresh">刷新</button><button id="restart">重新加载</button>
+</nav>
+<main>
+  <aside id="drawer" hidden><div class="tools"><input id="filter" type="search" placeholder="过滤文件路径" aria-label="过滤文件路径"><button id="locate">定位</button><button id="pin" aria-pressed="false">钉住</button></div><div id="tree"></div></aside>
+  <section id="reader" aria-label="连续差异" tabindex="0"></section>
+</main>
+<footer><span id="status" role="status">选择本地 Git 仓库开始。</span><span id="position"></span></footer>
+<dialog id="editor"><form method="dialog"><div class="dialog-header"><strong id="editing"></strong><button value="cancel">关闭</button></div><textarea id="draft" spellcheck="false" aria-label="工作区文本"></textarea><div class="dialog-footer"><span id="edit-error" role="alert"></span><button type="button" id="save">保存到工作区</button></div></form></dialog>
+<div id="context" role="menu" hidden><button id="blame-toggle" role="menuitem"></button><button id="expand-all" role="menuitem">展开全部文件</button><button id="collapse-all" role="menuitem">折叠全部文件</button></div>
+<script type="module" src="/src/ui.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import { _electron } from 'playwright';
+import {fixture} from './fixture.mjs';
+
+const f=await fixture(18);
+const errors=[];let application;
+const pathname='file-14.txt', block=`.file[data-path="${pathname}"]`;
+const prefs=join(f.dir,'profile','preferences.json');
+const wait=(page,fn,arg)=>page.waitForFunction(fn,arg,{timeout:15000});
+async function start(withRepo){
+  const params=process.env.DIFFLUENT_PACKAGED ? [] : ['.'];
+  if(withRepo)params.push('--repo',f.repo);
+  application=await _electron.launch({executablePath:process.env.DIFFLUENT_PACKAGED||process.env.DIFFLUENT_ELECTRON,args:params,cwd:join(import.meta.dirname,'..'),env:{...process.env,DIFFLUENT_TEST_MODE:'1',DIFFLUENT_TEST_DATA:join(f.dir,'profile')}});
+  const p=await application.firstWindow();p.on('pageerror',error=>errors.push(error.message));
+  await p.locator(block).waitFor({state:'attached',timeout:15000});return p;
+}
+async function writeText(path,text){await f.write(path,text);}
+try {
+  let page=await start(true);
+  assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),false);
+  assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
+  await page.locator('#files').click();await page.locator('#filter').fill('file-14');
+  await page.locator('#tree').getByRole('button',{name:/file-14\.txt/}).click();
+  await page.locator(block+' .hunk').waitFor({state:'visible'});
+  await wait(page,p=>document.getElementById('position').textContent===p,pathname);
+  assert.equal(await page.locator('#drawer').isVisible(),false);
+  await page.locator('#reader').evaluate(el=>el.scrollTop+=145);
+  await wait(page,selector=>document.querySelector(selector).getBoundingClientRect().top<document.getElementById('reader').getBoundingClientRect().top-100,block);
+  await writeText('file-00.txt','different above\n');
+  await wait(page,()=>document.querySelector('.file[data-path="file-00.txt"] .waiting'));
+  assert.equal(await page.locator('#position').textContent(),pathname);
+  await page.locator('#mode').selectOption('unified');await page.locator(block+' .line.unified').first().waitFor();
+  await page.locator('#freeze').check();
+  await writeText(pathname,'new from outside\n');
+  await page.waitForTimeout(2500);
+  assert.equal(await page.locator(block).getByText('new from outside').count(),0);
+  await page.locator('#refresh').click();
+  await page.locator(block).getByText('new from outside',{exact:true}).waitFor();
+  await page.locator('#freeze').uncheck();
+  await page.locator(block).getByRole('button',{name:'编辑工作区'}).click();
+  await page.locator('#draft').fill('my draft\n');
+  await writeText(pathname,'external wins\n');
+  await page.locator('#save').click();
+  await wait(page,()=>document.getElementById('edit-error').textContent.length>0);
+  assert.equal(await page.locator('#draft').inputValue(),'my draft\n');
+  assert.equal(await readFile(join(f.repo,pathname),'utf8'),'external wins\n');
+  await page.locator('#editor button[value=cancel]').click();
+  await writeText(pathname,Array.from({length:30},(_,i)=>`final line ${i}\n`).join(''));
+  await page.locator('#refresh').click();
+  await page.locator('#files').click();await page.locator('#filter').fill('edit.ets');await page.locator('#tree').getByRole('button',{name:/edit\.ets/}).click();
+  const edit=page.locator('.file[data-path="edit.ets"]');
+  await edit.getByRole('button',{name:'编辑工作区'}).click({timeout:7000}).catch(async error=>{console.error('edit block:',await edit.innerText(),'status:',await page.locator('#status').innerText(),'errors:',errors);throw error;});await page.locator('#draft').fill('const local = 4;\n');await page.locator('#save').click();
+  await page.locator('#editor').waitFor({state:'hidden'});
+  assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const local = 4;\r\n');
+  await page.locator('#files').click();await page.locator('#filter').fill('file-14');await page.locator('#tree').getByRole('button',{name:/file-14\.txt/}).click();
+  await page.locator(block+' .hunk').waitFor();await page.locator('#reader').evaluate(el=>el.scrollTop+=105);
+  await page.waitForTimeout(420);
+  const saved=JSON.parse(await readFile(prefs,'utf8'));
+  assert.equal(Object.values(saved.repositories)[0].spots['["refs/heads/main","refs/heads/feature"]'].path,pathname);
+  await application.close();application=null;
+  const afterClose=JSON.parse(await readFile(prefs,'utf8'));
+  assert.equal(Object.values(afterClose.repositories)[0].spots['["refs/heads/main","refs/heads/feature"]'].path,pathname);
+  page=await start(false);
+  await wait(page,p=>document.getElementById('position').textContent===p,pathname).catch(async error=>{console.error(await page.locator('footer').innerText(),await page.locator(block).evaluate(el=>({top:el.getBoundingClientRect().top,scroll:el.parentElement.scrollTop})),errors);throw error;});
+  await wait(page,selector=>document.querySelector(selector).getBoundingClientRect().top<document.getElementById('reader').getBoundingClientRect().top-60,block);
+  if(process.env.DIFFLUENT_SCREENSHOT) await page.screenshot({path:process.env.DIFFLUENT_SCREENSHOT});
+  await page.locator('#target').fill('refs/heads/other');await page.locator('#target').press('Enter');
+  const other=page.locator('.file[data-path="other.txt"]');await other.getByText('other branch',{exact:true}).waitFor();
+  assert.equal(await other.getByRole('button',{name:'编辑工作区'}).count(),0);
+  await other.locator('.file-title').click({button:'right'});await page.getByRole('menuitem',{name:'显示 Git Blame'}).click();
+  await other.getByText(/Diff Author/).waitFor();assert.equal(await other.getByText(/private@example/).count(),0);
+  assert.deepEqual(errors,[]);
+  console.log('Electron hidden-window smoke: navigation, refresh anchor, freeze, edit and conflict, reopen offset, branch read-only and blame passed');
+} finally {await application?.close().catch(()=>{});await f.cleanup();}
