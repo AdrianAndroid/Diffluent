@@ -1,10 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, screen, session } from 'electron';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
-import { repository, snapshot, contents, blame, save } from './git.mjs';
+import { repository, snapshot, contents, blame, save, replayEdit } from './git.mjs';
 
 const testing = process.env.DIFFLUENT_TEST_MODE === '1' && !!process.env.DIFFLUENT_TEST_DATA;
+const appName='Diffluent';
+const iconPath=join(app.getAppPath(),'public','diffluent.png');
 if(testing) app.setPath('userData',process.env.DIFFLUENT_TEST_DATA);
 const args=(app.isPackaged?process.argv.slice(1):process.argv.slice(2));
 function launchArgs(values) {
@@ -13,6 +16,13 @@ function launchArgs(values) {
 }
 let launch=launchArgs(args), window, activeRoot, current, serial=Promise.resolve();
 const known=new Set();
+const histories=new Map();
+function editHistory(){
+  if(!current||current.targetOid||!current.current)throw new Error('只有当前分支的工作区支持撤销或重做。');
+  const key=JSON.stringify([current.root,current.current]);
+  if(!histories.has(key))histories.set(key,{undo:[],redo:[]});
+  return histories.get(key);
+}
 let preferences={};
 let preferenceWrites=Promise.resolve();
 const origin='diffluent://app';
@@ -40,17 +50,27 @@ function capture(id,path) {
   return {snap,file};
 }
 function makeWindow() {
-  window=new BrowserWindow({width:1360,height:880,minWidth:730,minHeight:480,show:!testing,backgroundColor:'#11161e',title:'Diffluent',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  const {x,y,width,height}=screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  window=new BrowserWindow({x,y,width,height,minWidth:Math.min(730,width),minHeight:Math.min(480,height),show:!testing,backgroundColor:'#11161e',title:appName,titleBarStyle:'hiddenInset',trafficLightPosition:{x:12,y:12},webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.on('closed',()=>{window=null;});
   window.loadURL(origin+'/');
 }
 app.whenReady().then(async()=>{
-  protocol.handle('diffluent',request=>{
+  if(!app.isPackaged&&app.dock){
+    const icon=nativeImage.createFromPath(iconPath);
+    if(!icon.isEmpty())app.dock.setIcon(icon);
+  }
+  protocol.handle('diffluent',async request=>{
     const url=new URL(request.url);
     const path=resolve(dist,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
     if(url.hostname!=='app'||!path.startsWith(dist+sep)) return new Response('Not found',{status:404});
+    if(path===join(dist,'index.html')){
+      const nonce=randomBytes(18).toString('base64');
+      const html=await readFile(path,'utf8');
+      return new Response(html.replaceAll('__DIFFLUENT_STYLE_NONCE__',nonce),{headers:{'Content-Type':'text/html; charset=utf-8'}});
+    }
     return net.fetch(pathToFileURL(path).href);
   });
   session.defaultSession.setPermissionRequestHandler((_web,_permission,callback)=>callback(false));
@@ -77,7 +97,21 @@ app.whenReady().then(async()=>{
   },true);
   bind('contents',(id,path)=>{const {snap,file}=capture(id,path);return contents(snap,file);});
   bind('blame',(id,path)=>{const {snap,file}=capture(id,path);return blame(snap,file);});
-  bind('save',(id,path,token,value)=>{const {snap,file}=capture(id,path);return save(snap,file,token,value);},true);
+  bind('save',async(id,path,token,value)=>{
+    const {snap,file}=capture(id,path), history=editHistory();
+    const data=await contents(snap,file);
+    if(!data.editable||data.token!==token)throw new Error('文件已被外部修改或不可编辑，未保存。');
+    if(data.after===value)return;
+    await save(snap,file,token,value);
+    history.undo.push({path,before:data.after,after:value});history.redo.length=0;
+  },true);
+  bind('history',async(id,redo)=>{
+    if(current?.id!==id)throw new Error('快照已更新，请重试。');
+    const {undo,redo:forward}=editHistory(), from=redo?forward:undo, to=redo?undo:forward;
+    const entry=from.at(-1);if(!entry)return null;
+    await replayEdit(current,entry,redo);
+    to.push(from.pop());return entry.path;
+  },true);
   bind('preferences',value=>{
     const json=JSON.stringify(value);
     if(json.length>1024*1024) return;

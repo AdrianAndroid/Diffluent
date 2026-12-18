@@ -10,11 +10,25 @@
     "start": "npm run build && electron .",
     "test": "node --test test/*.test.mjs",
     "test:ui": "npm run build && node test/desktop-smoke.mjs",
-    "package:mac": "npm run build && electron-packager . Diffluent --platform=darwin --arch=arm64 --out=release --overwrite --asar --app-bundle-id=local.diffluent.desktop --app-category-type=public.app-category.developer-tools --no-prune --ignore='^/(release|docs|openspec|test|node_modules)(/|$)' && codesign --force --deep --sign - release/Diffluent-darwin-arm64/Diffluent.app && codesign --verify --deep --strict release/Diffluent-darwin-arm64/Diffluent.app"
+    "build:icon": "node scripts/build-icon.mjs",
+    "package:mac": "npm run build && electron-packager . Diffluent --platform=darwin --arch=arm64 --out=release --overwrite --asar --icon=public/diffluent.icns --app-bundle-id=local.diffluent.desktop --app-category-type=public.app-category.developer-tools --no-prune --ignore='^/(release|docs|openspec|scripts|test|node_modules)(/|$)' && codesign --force --deep --sign - release/Diffluent-darwin-arm64/Diffluent.app && codesign --verify --deep --strict release/Diffluent-darwin-arm64/Diffluent.app"
   },
-  "engines": {"node": ">=22.12.0"},
-  "dependencies": {"diff": "8.0.4", "highlight.js": "11.11.1"},
-  "devDependencies": {"@electron/packager": "20.3.1", "electron": "45.7.0", "playwright": "1.66.0", "vite": "8.4.4"},
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "diff": "8.0.4",
+    "highlight.js": "11.11.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0",
+    "playwright": "1.66.0",
+    "vite": "8.4.4"
+  },
   "license": "UNLICENSED",
   "private": true
 }

@@ -28,11 +28,12 @@ export async function repository(path) {
   if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('请选择绝对仓库路径');
   return realpath(str(await git(path,['rev-parse','--show-toplevel'])));
 }
+const currentBranch = root => git(root,['symbolic-ref','-q','HEAD']).then(str).catch(error=>{if(error.code===1)return null;throw error;});
 export async function refs(root) {
   const result = await git(root,['for-each-ref','--format=%(refname)%00%(objectname)%00%(symref)','refs/heads','refs/remotes']);
   const branches = str(result).split('\n').filter(Boolean).map(line=>line.split('\0')).filter(([,oid,sym])=>sha(oid) && !sym)
     .map(([ref,oid])=>({ref,oid,label:ref.replace(/^refs\/(heads|remotes)\//,'')}));
-  const current = await git(root,['symbolic-ref','-q','HEAD']).then(str).catch(()=>null);
+  const current = await currentBranch(root);
   const head = await git(root,['rev-parse','--verify','HEAD']).then(str).catch(()=>null);
   if (!current && head) branches.unshift({ref:'HEAD',oid:head,label:'HEAD（分离状态）'});
   const upstream = await git(root,['rev-parse','--symbolic-full-name','@{upstream}']).then(str).catch(()=>null);
@@ -59,12 +60,15 @@ const stamp = stat => stat ? [stat.dev,stat.ino,stat.size,stat.mode,stat.mtimeNs
 export async function snapshot(root, selection={}) {
   const info=await refs(root);
   const base=info.branches.find(x=>x.ref===selection.base) ?? info.branches.find(x=>x.ref===info.base);
-  const target=info.branches.find(x=>x.ref===selection.target && x.ref!==info.current) ?? null;
+  const targetRef=selection.target===undefined ? info.current??'HEAD' : selection.target;
+  const target=info.branches.find(x=>x.ref===targetRef) ?? null;
+  const targetOid=target&&target.ref!==info.current?target.oid:null;
+  // Only other refs use committed blobs; the checked-out ref reads the working tree.
   // An unborn repository has no left-hand tree; the index/working copy still exist.
   const baseOid=base?.oid ?? (await objectFormat(root)==='sha1' ? emptyTree : str(await git(root,['hash-object','-t','tree','/dev/null'])));
-  const compare=['diff','--no-ext-diff','--no-textconv','--raw','--no-abbrev','-z','-M',baseOid,...(target?[target.oid]:[]),'--'];
+  const compare=['diff','--no-ext-diff','--no-textconv','--raw','--no-abbrev','-z','-M',baseOid,...(targetOid?[targetOid]:[]),'--'];
   const [raw,untracked,head]=await Promise.all([
-    git(root,compare), target?Promise.resolve(Buffer.alloc(0)):git(root,['ls-files','--others','--exclude-standard','-z']),
+    git(root,compare), targetOid?Promise.resolve(Buffer.alloc(0)):git(root,['ls-files','--others','--exclude-standard','-z']),
     git(root,['rev-parse','--verify','HEAD']).then(str).catch(()=>null)
   ]);
   const chunks=parts(raw), map=new Map();
@@ -75,14 +79,14 @@ export async function snapshot(root, selection={}) {
   }
   for(const path of parts(untracked)) if(!map.has(path)) map.set(path,{path,from:path,status:'?',oldMode:'000000',newMode:'100644'});
   const files=[...map.values()].sort((a,b)=>a.path.localeCompare(b.path));
-  if(!target) for(let i=0;i<files.length;i+=48) await Promise.all(files.slice(i,i+48).map(async file=>{
+  if(!targetOid) for(let i=0;i<files.length;i+=48) await Promise.all(files.slice(i,i+48).map(async file=>{
     const {stat,unsafe}=await safeStat(root,file.path);
     file.disk=unsafe?'unsafe':stamp(stat);
     if(file.status==='D' && stat) file.status='M';
   }));
   const warning=(selection.base&&!info.branches.some(x=>x.ref===selection.base))||(selection.target&&!info.branches.some(x=>x.ref===selection.target)) ? '原分支已不存在，已切换为可用基准或工作区。' : '';
-  const signature=digest(JSON.stringify([info,base?.ref,target?.ref,head,files,warning]));
-  return {id:signature,root,head,base:base?.ref??'',target:target?.ref??'',baseOid,targetOid:target?.oid??null,current:info.current,branches:info.branches,warning,files};
+  const signature=digest(JSON.stringify([info,base?.ref,target?.ref,targetOid,head,files,warning]));
+  return {id:signature,root,head,base:base?.ref??'',target:target?.ref??'',baseOid,targetOid,current:info.current,branches:info.branches,warning,files};
 }
 async function readDisk(root,path) {
   const {full,stat,unsafe}=await safeStat(root,path);
@@ -117,10 +121,16 @@ export async function contents(snap,file) {
   if(issue) return {issue};
   const before=text(left.bytes), after=text(right.bytes);
   if(before===null || after===null) return {issue:'二进制或非 UTF-8 文件'};
-  return {before,after,editable:!snap.targetOid && !!right.full,token:right.full?digest(right.bytes)+':'+right.stamp:null};
+  return {before,after,editable:!snap.targetOid && !!snap.current && !!right.full,token:right.full?digest(right.bytes)+':'+right.stamp:null};
+}
+export async function replayEdit(snap,entry,redo) {
+  const disk=await readDisk(snap.root,entry.path);
+  const expected=redo?entry.before:entry.after;
+  if(!disk.full||text(disk.bytes)!==expected)throw new Error('文件已被外部修改，未执行撤销或重做。');
+  return save(snap,{path:entry.path,disk:disk.stamp},digest(disk.bytes)+':'+disk.stamp,redo?entry.after:entry.before);
 }
 export async function save(snap,file,token,value) {
-  if(snap.targetOid || typeof value!=='string' || typeof token!=='string' || Buffer.byteLength(value)>LIMIT || value.includes('\0')) throw new Error('不允许写入该内容');
+  if(snap.targetOid || !snap.current || typeof value!=='string' || typeof token!=='string' || Buffer.byteLength(value)>LIMIT || value.includes('\0')) throw new Error('不允许写入该内容');
   const current=await readDisk(snap.root,file.path);
   const matches=data=>data.full && file.disk===data.stamp && token===digest(data.bytes)+':'+data.stamp;
   if(!matches(current)) throw new Error('文件已被外部修改，未覆盖；请复制草稿并刷新后重试。');
@@ -130,16 +140,29 @@ export async function save(snap,file,token,value) {
     const handle=await open(tmp,'wx',current.mode);
     created=true;
     try { await handle.writeFile(value,'utf8'); await handle.chmod(current.mode); await handle.sync(); } finally { await handle.close(); }
+    if(await currentBranch(snap.root)!==snap.current) throw new Error('当前检出的分支已切换，未保存。');
     if(!matches(await readDisk(snap.root,file.path))) throw new Error('保存期间文件变化，未覆盖。');
     await rename(tmp,current.full); created=false;
   } finally { if(created) await unlink(tmp).catch(()=>{}); }
 }
 export async function blame(snap,file) {
-  if((!snap.targetOid && !snap.head) || (!snap.targetOid && file.status==='?')) return [];
   const data=await contents(snap,file);
-  if(data.issue || !data.after) return [];
-  const args=['blame','--line-porcelain',...(snap.targetOid?[snap.targetOid]:['--contents','-']),'--',file.path];
-  const raw=snap.targetOid ? await git(snap.root,args) : await gitInput(snap.root,args,data.after);
+  if(data.issue)return {left:[],right:[]};
+  const args=['blame','--line-porcelain'];
+  const committed=(oid,path)=>git(snap.root,[...args,oid,'--',path]).then(parseBlame);
+  const working=async()=>{
+    // New paths have no history at HEAD, even when already staged.
+    const exists=snap.head&&file.status!=='?'&&await git(snap.root,['cat-file','-e',`${snap.head}:${file.path}`]).then(()=>true,()=>false);
+    if(!exists)return Array.from(data.after.match(/[^\n]*\n|[^\n]+$/g)??[],()=>({name:'未提交',date:''}));
+    return gitInput(snap.root,[...args,'--contents','-','--',file.path],data.after).then(parseBlame);
+  };
+  const [left,right]=await Promise.all([
+    data.before?committed(snap.baseOid,file.from).catch(()=>[]):[],
+    data.after?(snap.targetOid?committed(snap.targetOid,file.path):working()).catch(()=>[]):[]
+  ]);
+  return {left,right};
+}
+function parseBlame(raw){
   const rows=[];
   let name='', time='', oid='';
   for(const line of str(raw).split('\n')) {
