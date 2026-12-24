@@ -33,6 +33,22 @@ body { grid-template-rows:auto auto minmax(0,1fr) auto; }
   color:var(--text); font:12px/17px ui-monospace,monospace; overflow-wrap:anywhere; user-select:text;
 }
 #position { max-width:none; }
+#code-find {
+  display:flex; align-items:center; gap:5px; padding:3px 9px;
+  border-bottom:1px solid var(--line); background:var(--panel);
+}
+.find-field {
+  display:flex; align-items:center; gap:4px; width:min(42vw,420px); min-width:0;
+  padding-inline:6px; border:1px solid var(--line); border-radius:4px; background:var(--bg);
+}
+.find-field:focus-within { border-color:var(--accent); }
+.find-field svg { width:15px; height:15px; flex:none; stroke:currentColor; stroke-width:1.5; fill:none; }
+#find-query { width:100%; min-width:0; min-height:24px; padding:0; border:0; background:none; outline:none; }
+#find-count { min-width:56px; text-align:center; color:var(--dim); white-space:nowrap; }
+#code-find button,#find-scope { min-height:24px; min-width:26px; padding:0 5px; }
+.toolbar #find-open[aria-expanded=true] { color:var(--accent); background:var(--selected); }
+::highlight(diff-find-hit) { background:#365b48; }
+::highlight(diff-find-match) { background:#3265a8; color:#fff; }
 .branch { position:relative; }
 .branch > span { color:var(--dim); }
 .branch > button {
@@ -65,7 +81,8 @@ body { grid-template-rows:auto auto minmax(0,1fr) auto; }
 .file-path { display:flex; align-items:baseline; gap:9px; min-width:0; flex:1; }
 .file-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .file-dir { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--dim); font-size:11px; font-weight:400; }
-.file-title > .stats { flex:none; }
+.file-title > .stats,.file-ordinal { flex:none; }
+.file-ordinal { padding:1px 5px; border:1px solid #4e5157; border-radius:4px; color:var(--dim); font:11px/15px ui-monospace,monospace; white-space:nowrap; }
 .fold { background:none; }
 .badge { background:transparent; color:#d6ae58; }
 .side { background:var(--bg); }
@@ -101,14 +118,22 @@ body { grid-template-rows:auto auto minmax(0,1fr) auto; }
 }
 .restore-chunk::after { transform:translateX(2px) rotate(45deg); }
 .hunk .restore-chunk:hover,.hunk .restore-unified:hover { color:var(--text); background:var(--selected); }
-.inline-removed { background:#a051526b; box-shadow:inset 0 -1px #eb938d99; }
-.inline-added { background:#57965c66; box-shadow:inset 0 -1px #89cc8e99; }
+.inline-removed { color:#ffd5d8; background:#602d36; box-shadow:inset 0 -2px #eb938d; border-radius:2px; }
+.inline-added,.diff-editor .inline-added { color:#d1fadd; background:#153c2c; box-shadow:inset 0 -2px #89cc8e; border-radius:2px; }
+.diff-editor .inline-added * { color:inherit; }
 .code { min-width:0; white-space:pre; overflow-wrap:normal; overflow-x:clip; }
-.code-text { display:inline-block; transform:translateX(var(--code-scroll,0px)); }
-.editable-code { cursor:text; }
-.editable-code:hover { box-shadow:inset 0 -1px var(--line); }
-.file-body.is-editing { position:relative; }
-.is-editing .editable-code .code-text { visibility:hidden; }
+.code-text { display:inline-block; position:relative; transform:translateX(var(--code-scroll,0px)); }
+.indent-guide {
+  position:absolute; inset-block:0; left:0; pointer-events:none;
+  background:repeating-linear-gradient(to right,transparent 0 calc(var(--indent-step) - 1px),#b8bdca45 calc(var(--indent-step) - 1px) var(--indent-step));
+}
+.diff-editor .cm-line { position:relative; }
+.diff-editor .indent-guide { left:7px; }
+.diff-editor .editor-find-hit { background:#365b48; box-shadow:inset 0 0 0 1px #5c876f; }
+.diff-editor .editor-find-match { background:#3265a8; box-shadow:inset 0 0 0 1px #83acfc; color:#fff; }
+.diff-editor .editor-find-match * { color:inherit; }
+.has-editor { position:relative; }
+.has-editor .editable-code .code-text { visibility:hidden; }
 .diff-editor { position:absolute; top:0; right:0; z-index:3; font:12px/20px 'JetBrains Mono', Menlo, ui-monospace, monospace; }
 .diff-editor .cm-editor,.diff-editor .cm-scroller { font:inherit; }
 .diff-editor .cm-editor.cm-focused { outline:none; }

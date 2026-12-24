@@ -55,6 +55,90 @@ try {
   assert.ok(layout.height<=42&&layout.spread<=2&&layout.fits,JSON.stringify(layout));
   await page.getByRole('button',{name:'刷新',exact:true}).hover();
   await page.getByRole('tooltip').getByText('刷新差异，保留当前阅读位置',{exact:true}).waitFor();
+  const find=page.getByRole('searchbox',{name:'搜索差异代码'});
+  await page.keyboard.press('Meta+f');
+  await find.waitFor();
+  assert.equal(await find.evaluate(el=>el===document.activeElement),true);
+  await find.fill('INSERTED ');
+  await find.press('Enter');
+  const selectedMatch=(page,text,line)=>wait(page,({text,line})=>{
+    const range=[...CSS.highlights.get('diff-find-match')??[]][0];
+    return range?.toString()===text&&range.startContainer.parentElement.closest('.line')
+      .querySelector('.ln.right').dataset.line===line;
+  },{text,line});
+  await selectedMatch(page,'inserted ','6');
+  await page.locator('.cm-content .editor-find-match').getByText('inserted',{exact:true}).waitFor();
+  assert.equal(await page.locator('#find-count').textContent(),'1 / 2');
+  await find.press('Enter');await selectedMatch(page,'inserted ','7');
+  const rightHits=page.locator('.file[data-path="file-16.txt"] .cm-content');
+  await rightHits.locator('.editor-find-match').getByText('inserted',{exact:true}).waitFor();
+  assert.equal(await rightHits.locator('.editor-find-hit').count(),1);
+  const hitBackground=await rightHits.locator('.editor-find-hit').evaluate(el=>getComputedStyle(el).backgroundColor);
+  const activeBackground=await rightHits.locator('.editor-find-match').evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.notEqual(hitBackground,activeBackground);
+  await find.press('Shift+Enter');await selectedMatch(page,'inserted ','6');
+  await find.press('Escape');
+  await page.locator('#files').click();await page.locator('#filter').fill('file-14');
+  await page.locator('#tree').getByRole('button',{name:/file-14\.txt/}).click();
+  await page.locator(`${block} .hunk`).first().waitFor();
+  const findOrigin=await page.locator('#reader').evaluate(el=>el.scrollTop);
+  await page.keyboard.press('Meta+f');
+  assert.equal(await find.inputValue(),'INSERTED ');
+  await page.locator('#find-count').getByText('共 2 个匹配',{exact:true}).waitFor();
+  assert.equal(await page.locator('#reader').evaluate(el=>el.scrollTop),findOrigin);
+  assert.ok((await page.locator('#position').textContent()).endsWith('/'+pathname));
+  await find.fill('const base = 1;');
+  const results=page.locator('#find-count');
+  await results.getByText('共 1 个匹配',{exact:true}).waitFor();
+  assert.equal(await page.locator('#reader').evaluate(el=>el.scrollTop),findOrigin);
+  assert.ok((await page.locator('#position').textContent()).endsWith('/'+pathname));
+  assert.equal(await page.evaluate(()=>CSS.highlights.has('diff-find-match')),false);
+  await find.press('Enter');
+  await wait(page,()=>{
+    const range=[...CSS.highlights.get('diff-find-match')??[]][0];
+    return range?.toString()==='const base = 1;'&&range.startContainer.parentElement.closest('.side')?.dataset.pane==='left';
+  });
+  await wait(page,()=>[...CSS.highlights.get('diff-find-hit')??[]].some(range=>range.toString()==='const base = 1;'));
+  await find.fill('.*missing');
+  await page.locator('#find-count').getByText('无匹配').waitFor();
+  await find.press('Escape');
+  await find.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>CSS.highlights.has('diff-find-match')),false);
+  const searchButton=page.getByRole('button',{name:'搜索代码',exact:true});
+  assert.equal(await searchButton.getAttribute('aria-expanded'),'false');
+  await searchButton.click();
+  await find.waitFor();
+  assert.equal(await searchButton.getAttribute('aria-expanded'),'true');
+  const searchLayout=await find.evaluate(el=>{
+    const panel=el.closest('#code-find').getBoundingClientRect();
+    return panel.bottom<=document.querySelector('#reader').getBoundingClientRect().top+1;
+  });
+  assert.ok(searchLayout,'search bar sits above the Diff instead of covering it');
+  const scope=page.getByRole('combobox',{name:'搜索范围'});
+  await find.fill('inserted');
+  await scope.selectOption('left');
+  await page.locator('#find-count').getByText('无匹配').waitFor();
+  const scopeOrigin=await page.locator('#reader').evaluate(el=>el.scrollTop);
+  await scope.selectOption('right');
+  await results.getByText('共 2 个匹配',{exact:true}).waitFor();
+  assert.equal(await page.locator('#reader').evaluate(el=>el.scrollTop),scopeOrigin);
+  assert.equal(await rightHits.locator('.editor-find-hit').count(),2);
+  assert.equal(await rightHits.locator('.editor-find-match').count(),0);
+  await page.locator('#find-next').click();
+  await selectedMatch(page,'inserted','6');
+  await find.fill('INSERTED');
+  await page.getByRole('button',{name:'区分大小写'}).click();
+  await page.locator('#find-count').getByText('无匹配').waitFor();
+  await page.getByRole('button',{name:'区分大小写'}).click();
+  await find.fill('insert');
+  await find.press('Enter');
+  await selectedMatch(page,'insert','6');
+  await page.getByRole('button',{name:'全词匹配'}).click();
+  await page.locator('#find-count').getByText('无匹配').waitFor();
+  await searchButton.click();
+  await find.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>CSS.highlights.has('diff-find-hit')),false);
+  assert.equal(await rightHits.locator('.editor-find-hit,.editor-find-match').count(),0);
   const pathBar=page.locator('.current-file');
   const pathTop=(await pathBar.boundingBox()).y;
   await page.locator(block).waitFor({state:'attached'});
@@ -71,7 +155,9 @@ try {
       if(!hunk)return false;
       const reader=document.querySelector('#reader'), rect=hunk.getBoundingClientRect();
       const top=reader.getBoundingClientRect().top, middle=top+reader.clientHeight/2;
-      return Math.abs((rect.top+rect.bottom)/2-middle)<2;
+      const titleHeight=hunk.closest('.file').querySelector('.file-title').offsetHeight;
+      const point=rect.top+Math.min(rect.height/2,Math.max(0,reader.clientHeight/2-titleHeight-20));
+      return Math.abs(point-middle)<2;
     },{selector,index});
   }
   await page.locator('#reader').evaluate((reader,selector)=>{
@@ -90,6 +176,12 @@ try {
   await page.locator('#files').click();await page.locator('#filter').fill('file-14');
   await page.locator('#tree').getByRole('button',{name:/file-14\.txt/}).click();
   assert.equal(await page.locator(block+' .file-name').textContent(),pathname);
+  async function checkFileOrdinals(){
+    const labels=await page.locator('#reader .file-title .file-ordinal').allTextContents();
+    assert.ok(labels.length>0);
+    assert.deepEqual(labels,Array.from({length:labels.length},(_,i)=>`${i+1}/${labels.length}`));
+  }
+  await checkFileOrdinals();
   assert.ok(await page.locator(block).evaluate(file=>Math.abs(file.getBoundingClientRect().top-file.previousElementSibling.getBoundingClientRect().bottom)<1));
   await page.locator('#files').click();
   assert.equal(await page.locator(block+' .file-title').evaluate(title=>{
@@ -170,28 +262,65 @@ try {
   assert.equal(await page.locator('#reader').getAttribute('data-rebuilds'),'1');
   await page.locator('#files').click();await page.locator('#filter').fill('file-14');
   await page.locator('#tree').getByRole('button',{name:/file-14\.txt/}).click();
-  await page.locator(block+' .editable-code').first().click();
-  const inline=page.locator('.cm-content');
-  await inline.waitFor();
+  const fileEditor=page.locator(block+' .cm-content');
+  await fileEditor.waitFor();
+  const initialLine=fileEditor.getByText('changed 12',{exact:true});
+  const initialEditor=await fileEditor.elementHandle();
+  const scrollBefore=await page.locator('#reader').evaluate(el=>el.scrollTop);
+  await initialLine.click();
+  assert.equal(await fileEditor.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await initialEditor.evaluate(el=>el.isConnected),true);
+  assert.ok(Math.abs(await page.locator('#reader').evaluate(el=>el.scrollTop)-scrollBefore)<2);
+  assert.doesNotMatch(await page.locator('#status').textContent(),/正在编辑/);
+  await page.keyboard.insertText('draft');
+  await fileEditor.press('Escape');
+  assert.equal(await initialEditor.evaluate(el=>el.isConnected),true);
+  await initialLine.waitFor();
+  assert.ok(Math.abs(await page.locator('#reader').evaluate(el=>el.scrollTop)-scrollBefore)<2);
   await writeText(pathname,'new from outside\n');
   await page.waitForTimeout(2500);
   assert.equal(await page.locator(block).getByText('new from outside').count(),0);
   await page.locator('#refresh').click();
-  await inline.waitFor({state:'hidden'});
-  await page.locator(block).getByText('new from outside',{exact:true}).waitFor();
+  await fileEditor.getByText('new from outside',{exact:true}).waitFor();
   await page.locator('#freeze').uncheck();
-  await page.locator(block+' .editable-code').click();
-  await inline.press('Meta+a');await page.keyboard.insertText('my draft');
+  const cleanEditor=await fileEditor.elementHandle();
+  await searchButton.click();
+  await find.waitFor();
+  assert.equal(await cleanEditor.evaluate(el=>el.isConnected),true);
+  await find.press('Escape');
+  await page.locator('#base').click();
+  const branchInput=page.getByRole('combobox',{name:'搜索分支'});
+  await branchInput.waitFor();
+  assert.equal(await cleanEditor.evaluate(el=>el.isConnected),true);
+  await branchInput.press('Escape');
+  await choose(page,'target','other','other');
+  await page.locator('#status').getByText('1 个文件 · 分支对比，只读',{exact:true}).waitFor();
+  assert.equal(await page.locator('.cm-content').count(),0);
+  await choose(page,'target','feature','feature（当前）');
+  await fileEditor.getByText('new from outside',{exact:true}).click();
+  await fileEditor.press('Meta+a');await page.keyboard.insertText('my draft');
+  for(const which of ['base','target']){
+    await page.locator('#'+which).click();
+    assert.equal(await branchInput.isVisible(),false);
+    await page.locator('#status').getByText('请先保存或取消右栏编辑，再切换分支。').waitFor();
+    assert.equal(await fileEditor.innerText(),'my draft');
+  }
+  await searchButton.click();
+  await find.waitFor();
+  await page.locator('#find-count').getByText('请先保存或取消右栏编辑').waitFor();
+  assert.equal(await fileEditor.innerText(),'my draft');
+  await find.press('Escape');
+  await find.waitFor({state:'hidden'});
   assert.equal(await page.locator('textarea').count(),0);
   await page.locator('#refresh').click({clickCount:3,delay:40});
   await page.locator('#status').getByText('请先保存或取消右栏编辑。').waitFor();
-  assert.equal(await inline.innerText(),'my draft');
+  assert.equal(await fileEditor.innerText(),'my draft');
   await writeText(pathname,'external wins\n');
-  await inline.press('Meta+s');
+  await fileEditor.press('Meta+s');
   await page.locator('#status').getByText(/外部修改|文件变化/).waitFor();
-  assert.equal(await inline.innerText(),'my draft');
+  assert.equal(await fileEditor.innerText(),'my draft');
   assert.equal(await readFile(join(f.repo,pathname),'utf8'),'external wins\n');
-  await inline.press('Escape');
+  await fileEditor.press('Escape');
   await writeText(pathname,Array.from({length:30},(_,i)=>`final line ${i}\n`).join(''));
   await page.locator('#refresh').click();
   await page.locator('#status').getByText('已刷新差异 · 保留阅读位置').waitFor();
@@ -201,35 +330,57 @@ try {
   assert.equal(await edit.getByRole('button',{name:'编辑工作区'}).count(),0);
   for(const mode of ['split','unified']){
     const oldNumber=edit.locator(`.line.${mode} .hljs-number .inline-removed`);
-    const newNumber=edit.locator(`.line.${mode} .hljs-number .inline-added`);
+    const newNumber=edit.locator('.cm-content .inline-added');
     await newNumber.waitFor();
     assert.equal(await oldNumber.textContent(),'1');assert.equal(await newNumber.textContent(),'3');
     assert.notEqual(await oldNumber.evaluate(el=>getComputedStyle(el).backgroundColor),await newNumber.evaluate(el=>getComputedStyle(el).backgroundColor));
+    for(const fragment of [oldNumber,newNumber]){
+      const contrast=await fragment.evaluate(el=>{
+        const luminance=color=>color.match(/[\d.]+/g).slice(0,3).map(channel=>{
+          const value=Number(channel)/255;
+          return value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4;
+        }).reduce((sum,value,i)=>sum+value*[0.2126,0.7152,0.0722][i],0);
+        const style=getComputedStyle(el);
+        return (luminance(style.color)+0.05)/(luminance(style.backgroundColor)+0.05);
+      });
+      assert.ok(contrast>=7,`${mode} inline change text contrast: ${contrast.toFixed(2)}`);
+    }
     await page.locator('#mode').click();
   }
-  const keywordColor=await edit.locator('.editable-code .hljs-keyword').evaluate(el=>getComputedStyle(el).color);
-  await edit.locator('.side:last-child .editable-code').click();
+  const inline=edit.locator('.cm-content');
+  const keywordColor=await inline.locator('.hljs-keyword').evaluate(el=>getComputedStyle(el).color);
+  await inline.getByText('const base = 3;',{exact:true}).click();
   const editingKeyword=inline.locator('.hljs-keyword').first();
   await editingKeyword.waitFor();
   assert.equal(await editingKeyword.evaluate(el=>getComputedStyle(el).color),keywordColor);
+  const editingChange=inline.locator('.inline-added');
+  assert.equal(await editingChange.textContent(),'3');
+  assert.equal(await editingChange.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(21, 60, 44)');
+  await inline.press('Meta+ArrowLeft');
+  await page.keyboard.insertText(' ');
+  assert.equal(await editingChange.textContent(),'3');
+  await inline.press('Meta+z');
   await inline.press('Meta+a');await page.keyboard.insertText('const local = 4;\n');
   const editedNumber=inline.locator('.hljs-number').getByText('4',{exact:true});
   await editedNumber.waitFor();
   assert.equal(await editedNumber.evaluate(el=>getComputedStyle(el).color),'rgb(104, 151, 187)');
+  const beforeSave=await inline.elementHandle();
   await inline.press('Meta+s');
-  await inline.waitFor({state:'hidden'});
+  await wait(page,el=>!el.isConnected,beforeSave);
+  await inline.getByText('const local = 4;',{exact:true}).waitFor();
   assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const local = 4;\r\n');
-  await edit.locator('.editable-code').click();await inline.press('Meta+a');await page.keyboard.insertText('const local = 5;\nconst next = 6;\n');
+  await inline.getByText('const local = 4;',{exact:true}).click();await inline.press('Meta+a');await page.keyboard.insertText('const local = 5;\nconst next = 6;\n');
   await inline.getByText('const next = 6;', {exact:true}).waitFor();
   await inline.press('Meta+z');await inline.getByText('const local = 4;', {exact:true}).waitFor();
   assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const local = 4;\r\n');
+  const beforeSecondSave=await inline.elementHandle();
   await inline.press('Shift+Meta+z');await inline.press('Meta+s');
-  await inline.waitFor({state:'hidden'});
+  await wait(page,el=>!el.isConnected,beforeSecondSave);
+  await inline.getByText('const local = 5;',{exact:true}).waitFor();
   assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const local = 5;\r\nconst next = 6;\r\n');
-  await edit.getByText('const local = 5;',{exact:true}).waitFor();
-  await page.keyboard.press('Meta+z');await edit.getByText('const local = 4;',{exact:true}).waitFor();
-  await page.keyboard.press('Meta+z');await edit.getByText('const base = 3;',{exact:true}).waitFor();
-  await page.keyboard.press('Shift+Meta+z');await edit.getByText('const local = 4;',{exact:true}).waitFor();
+  await page.keyboard.press('Meta+z');await inline.getByText('const local = 4;',{exact:true}).waitFor();
+  await page.keyboard.press('Meta+z');await inline.getByText('const base = 3;',{exact:true}).waitFor();
+  await page.keyboard.press('Shift+Meta+z');await inline.getByText('const local = 4;',{exact:true}).waitFor();
   await page.locator('#files').click();await page.locator('#filter').fill('file-14');await page.locator('#tree').getByRole('button',{name:/file-14\.txt/}).click();
   await page.locator(block+' .hunk').waitFor();await page.locator('#reader').evaluate(el=>el.scrollTop+=105);
   await page.waitForTimeout(420);
@@ -248,12 +399,14 @@ try {
   await page.locator('#files').click();await page.locator('#filter').fill('edit.ets');
   await page.locator('#tree').getByRole('button',{name:/edit\.ets/}).click();
   const restore=edited.getByRole('button',{name:'用左侧基准恢复此处'});
+  const nextFile=await edited.evaluate(el=>el.nextElementSibling.dataset.path);
   await restore.click();
   await edited.waitFor({state:'detached'});
+  assert.ok((await page.locator('#position').textContent()).endsWith('/'+nextFile));
   assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const base = 1;\r\n');
   const toolbarUndo=page.locator('.toolbar').getByRole('button',{name:'撤销',exact:true});
   await toolbarUndo.click();
-  await edited.getByText('const local = 4;',{exact:true}).waitFor();
+  await edited.locator('.cm-content').getByText('const local = 4;',{exact:true}).waitFor();
   assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const local = 4;\r\n');
   await page.keyboard.press('Shift+Meta+z');
   await edited.waitFor({state:'detached'});
@@ -266,18 +419,27 @@ try {
   await secondRestore.waitFor();
   await page.locator('#reader').evaluate(el=>el.scrollTop+=360);
   const oldY=(await secondRestore.boundingBox()).y;
+  await page.locator('#reader').evaluate(reader=>{
+    const observer=new MutationObserver(entries=>{
+      if(entries.some(entry=>[...entry.removedNodes].some(node=>node.dataset?.path==='file-16.txt'))){
+        reader.dataset.detachedNeighbor='true';
+      }
+    });
+    observer.observe(reader,{childList:true});
+  });
   await secondRestore.click();
-  const restoredLine=partiallyRestored.locator('.editable-code').getByText('base 24',{exact:true});
+  const restoredLine=partiallyRestored.locator('.cm-content').getByText('base 24',{exact:true});
   await restoredLine.waitFor();
-  const restoredY=await restoredLine.evaluate(el=>el.closest('.line').getBoundingClientRect().top);
+  const restoredY=await restoredLine.evaluate(el=>el.closest('.cm-line').getBoundingClientRect().top);
   assert.ok(Math.abs(restoredY-oldY)<2,'restored code stays at the clicked position');
+  assert.equal(await page.locator('#reader').getAttribute('data-detached-neighbor'),null);
   assert.ok((await page.locator('#position').textContent()).endsWith('/file-15.txt'));
   const inserted=page.locator('.file[data-path="file-16.txt"]');
   await page.locator('#files').click();await page.locator('#filter').fill('file-16');
   await page.locator('#tree').getByRole('button',{name:/file-16\.txt/}).click();
   const restoreInsertion=inserted.getByRole('button',{name:'用左侧基准恢复此处'});
-  const insertionEditor=page.locator('.cm-content');
-  await inserted.getByText('inserted one',{exact:true}).click();
+  const insertionEditor=inserted.locator('.cm-content');
+  await insertionEditor.getByText('inserted one',{exact:true}).click();
   await insertionEditor.waitFor();
   await page.keyboard.insertText('draft');
   const draft=await insertionEditor.innerText();
@@ -291,7 +453,7 @@ try {
   await inserted.waitFor({state:'detached'});
   assert.equal(await readFile(join(f.repo,'file-16.txt'),'utf8'),original.join(''));
   await page.keyboard.press('Meta+z');
-  await inserted.getByText('inserted one',{exact:true}).waitFor();
+  await insertionEditor.getByText('inserted one',{exact:true}).waitFor();
   assert.equal(await readFile(join(f.repo,'file-16.txt'),'utf8'),insertion);
   if(process.env.DIFFLUENT_SCREENSHOT) await page.screenshot({path:process.env.DIFFLUENT_SCREENSHOT});
   await page.locator('#base').click();
@@ -325,12 +487,15 @@ try {
   await page.locator('#files').click();await page.locator('#filter').fill('theme.json');
   await page.locator('#tree').getByRole('button',{name:/theme\.json5/}).click();
   const themed=page.locator('.file[data-path="theme.json5"]');
-  await themed.locator('.hljs-attr').getByText('unquoted',{exact:true}).waitFor();
-  await themed.locator('.hljs-literal').getByText('true',{exact:true}).waitFor();
+  await themed.locator('.cm-content .hljs-attr').getByText('unquoted',{exact:true}).waitFor();
+  await themed.locator('.cm-content .hljs-literal').getByText('true',{exact:true}).waitFor();
   const long=themed.locator('.code').filter({has:page.locator('.hljs-string')});
   assert.equal(await long.evaluate(el=>getComputedStyle(el).whiteSpace),'pre');
   assert.ok(await long.evaluate(el=>el.querySelector('.code-text').offsetWidth>el.clientWidth));
-  const short=themed.locator('.side[data-pane="right"] .code').first();
+  const guide=long.locator('.indent-guide');
+  const guideStart=await guide.evaluate(el=>el.getBoundingClientRect().left);
+  assert.equal(await guide.evaluate(el=>el.style.getPropertyValue('--indent-step')),'2ch');
+  const short=themed.locator('.cm-line').first();
   await short.hover();
   await page.keyboard.down('Shift');
   try {await page.mouse.wheel(0,10000);} finally {await page.keyboard.up('Shift');}
@@ -341,19 +506,51 @@ try {
     return {end:text.getBoundingClientRect().right-el.getBoundingClientRect().right,left:new DOMMatrix(getComputedStyle(sibling).transform).m41,offset:Number(body.dataset.horizontalScroll)};
   });
   assert.ok(Math.abs(scroll.end)<=8);assert.equal(scroll.left,-scroll.offset);
+  assert.ok(Math.abs(await guide.evaluate(el=>el.getBoundingClientRect().left)-guideStart+scroll.offset)<1);
+  const visibleLong=themed.locator('.cm-line').nth(2);
+  const beforeClick=await visibleLong.evaluate(el=>({
+    x:el.closest('.cm-scroller').scrollLeft,y:document.querySelector('#reader').scrollTop
+  }));
+  await visibleLong.click({position:{x:30,y:8}});
+  const afterClick=await visibleLong.evaluate(el=>({
+    x:el.closest('.cm-scroller').scrollLeft,y:document.querySelector('#reader').scrollTop
+  }));
+  assert.deepEqual(afterClick,beforeClick,'first click in a horizontally scrolled editor keeps both scroll offsets');
   await page.keyboard.down('Shift');
   try {await page.mouse.wheel(0,-10000);} finally {await page.keyboard.up('Shift');}
   await wait(page,()=>document.querySelector('.file[data-path="theme.json5"] .file-body').dataset.horizontalScroll==='0');
-  const currentInline=page.locator('.cm-content');
+  const currentInline=themed.locator('.cm-content');
   const currentMenu=page.getByRole('menu');
-  await long.click();await currentInline.waitFor();
+  await currentInline.locator('.cm-line').nth(2).click();
+  await currentInline.locator('.indent-guide').first().waitFor();
+  assert.equal(await currentInline.locator('.indent-guide').first().evaluate(el=>el.style.width),'2ch');
   await currentInline.click({button:'right'});await currentMenu.getByRole('menuitem',{name:'隐藏 Git Blame'}).click();
-  await currentInline.press('Escape');
   await page.locator('#files').click();await page.locator('#filter').fill('theme.json');
   await page.locator('#tree').getByText('theme.json',{exact:true}).click();
   const strict=page.locator('.file[data-path="theme.json"]');
-  await strict.locator('.hljs-number').getByText('42',{exact:true}).waitFor();
-  assert.notEqual(await strict.locator('.hljs-attr').first().evaluate(el=>getComputedStyle(el).color),await strict.locator('.hljs-number').evaluate(el=>getComputedStyle(el).color));
+  await strict.locator('.cm-content .hljs-number').getByText('42',{exact:true}).waitFor();
+  assert.notEqual(await strict.locator('.cm-content .hljs-attr').first().evaluate(el=>getComputedStyle(el).color),await strict.locator('.cm-content .hljs-number').evaluate(el=>getComputedStyle(el).color));
+  await writeText('edit.ets','private readonly growthPlayback?: GrowthPopupPlaybackAdapter\r\n\r\nconst base = 3;\r\n');
+  await page.locator('#refresh').click();
+  await page.locator('#status').getByText('已刷新差异 · 保留阅读位置').waitFor();
+  await page.locator('#files').click();await page.locator('#filter').fill('edit.ets');
+  await page.locator('#tree').getByRole('button',{name:/edit\.ets/}).click();
+  const aligned=page.locator('.file[data-path="edit.ets"]');
+  await aligned.locator('.cm-content .inline-added').getByText('3',{exact:true}).waitFor();
+  const alignedRows=await aligned.locator('.hunk .line').evaluateAll(rows=>rows.map(row=>[
+    row.querySelector('.ln.left').dataset.line??null,row.querySelector('.ln.right').dataset.line??null
+  ]));
+  assert.deepEqual(alignedRows,[[null,'1'],[null,'2'],['1','3']]);
+  const matched=aligned.locator('.cm-content').getByText('const base = 3;',{exact:true});
+  assert.ok(await matched.evaluate(el=>Math.abs(el.getBoundingClientRect().top-el.closest('.file-body').querySelector('.ln.right[data-line="3"]').getBoundingClientRect().top)<2));
+  const alignedFind=page.getByRole('searchbox',{name:'搜索差异代码'});
+  await page.keyboard.press('Meta+f');await alignedFind.fill('const base = 3;');await alignedFind.press('Enter');
+  await aligned.locator('.cm-content .editor-find-match').first().waitFor();
+  await alignedFind.press('Escape');
+  await aligned.getByRole('button',{name:'用左侧基准恢复此处'}).click();
+  await aligned.waitFor({state:'detached'});
+  await checkFileOrdinals();
+  assert.equal(await readFile(join(f.repo,'edit.ets'),'utf8'),'const base = 1;\r\n');
   assert.deepEqual(errors,[]);
   console.log('Electron hidden-window smoke: navigation, refresh anchor, freeze, edit and conflict, reopen offset, branch read-only and blame passed');
 } finally {await application?.close().catch(()=>{});await f.cleanup();}

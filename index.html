@@ -18,6 +18,7 @@
   <symbol id="i-space" viewBox="0 0 20 20"><path d="M3 7v6h14V7m-7 3h.01"/></symbol>
   <symbol id="i-split" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M10 4v12"/></symbol>
   <symbol id="i-unified" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6 8h8m-8 4h8"/></symbol>
+  <symbol id="i-find" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="4.5"/><path d="m12 12 4 4"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 20 20"><path d="M16 8a6 6 0 1 0 0 5m0-9v4h-4"/></symbol>
   <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 4 3 8l4 4M3 8h9a4 4 0 0 1 0 8h-2"/></symbol>
   <symbol id="i-restart" viewBox="0 0 20 20"><path d="M4 8a6 6 0 1 1 0 5m0-9v4h4m2-1v6"/></symbol>
@@ -41,13 +42,29 @@
     <label class="icon-toggle" data-tip="快照：暂停自动刷新，保留当前对比"><input type="checkbox" id="freeze" aria-label="快照"><svg aria-hidden="true"><use href="#i-freeze"/></svg></label>
     <label class="icon-toggle" data-tip="忽略空白：对比时忽略空格和缩进差异"><input type="checkbox" id="space" aria-label="忽略空白"><svg aria-hidden="true"><use href="#i-space"/></svg></label>
     <button id="mode" class="icon-button" aria-label="切换差异显示方式" aria-pressed="false" data-tip="当前：并排差异；点击切换为统一差异"><svg aria-hidden="true"><use href="#i-split"/></svg></button>
+    <button id="find-open" class="icon-button" aria-label="搜索代码" data-tip="搜索代码（⌘F）" aria-controls="code-find" aria-expanded="false"><svg aria-hidden="true"><use href="#i-find"/></svg></button>
     <button id="undo" class="icon-button" aria-label="撤销" data-tip="撤销上一次操作（⌘Z）"><svg aria-hidden="true"><use href="#i-undo"/></svg></button>
     <button id="refresh" class="icon-button" aria-label="刷新" data-tip="刷新差异，保留当前阅读位置"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
     <button id="restart" class="icon-button" aria-label="重新加载" data-tip="重新加载差异，并回到开头"><svg aria-hidden="true"><use href="#i-restart"/></svg></button>
   </div>
 </header>
 <div id="toolbar-tip" role="tooltip" hidden></div>
-<div class="current-file"><span id="position" title="">尚未定位文件</span></div>
+<div>
+  <div class="current-file"><span id="position" title="">尚未定位文件</span></div>
+  <div id="code-find" role="search" aria-label="搜索差异代码" hidden>
+    <label class="find-field">
+      <svg aria-hidden="true"><use href="#i-find"/></svg>
+      <input id="find-query" type="search" aria-label="搜索差异代码" placeholder="搜索差异代码…" autocomplete="off" spellcheck="false">
+    </label>
+    <button id="find-case" aria-label="区分大小写" title="区分大小写" aria-pressed="false">Cc</button>
+    <button id="find-word" aria-label="全词匹配" title="全词匹配" aria-pressed="false">W</button>
+    <select id="find-scope" aria-label="搜索范围"><option value="both">两侧</option><option value="left">左侧</option><option value="right">右侧</option></select>
+    <output id="find-count" aria-live="polite"></output>
+    <button id="find-prev" aria-label="上一个匹配" title="上一个匹配（⇧Enter）">↑</button>
+    <button id="find-next" aria-label="下一个匹配" title="下一个匹配（Enter）">↓</button>
+    <button id="find-close" aria-label="关闭代码搜索" title="关闭（Esc）">×</button>
+  </div>
+</div>
 <main>
   <aside id="drawer" hidden><div class="tools"><input id="filter" type="search" placeholder="过滤文件路径" aria-label="过滤文件路径"><button id="locate">定位</button><button id="pin" aria-pressed="false">钉住</button></div><div id="tree"></div></aside>
   <section id="reader" aria-label="连续差异" tabindex="0"></section>

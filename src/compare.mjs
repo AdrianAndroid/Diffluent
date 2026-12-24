@@ -23,6 +23,45 @@ export function compare(before,after,ignoreSpace=false) {
   }
   return {groups,added:groups.reduce((n,g)=>n+(g.right?.length??0),0),removed:groups.reduce((n,g)=>n+(g.left?.length??0),0)};
 }
+// Pair display rows without changing the original hunk used by restoreGroup().
+export function alignChangedRows({left,right}) {
+  const n=left.length, m=right.length;
+  const separate=()=>[...left.map(old=>({old})),...right.map(next=>({next}))];
+  if(!n||!m||n*m>16000)return separate();
+  const describe=raw=>{
+    const text=raw.trim();
+    const words=text.length<=1024?(text.match(/[\p{L}\p{N}_$]+/gu)??[]):[];
+    return {text,unique:new Set(words),substantive:/[\p{L}\p{N}_$]/u.test(text)};
+  };
+  const a=left.map(row=>describe(row.a)), b=right.map(row=>describe(row.b));
+  const exactWeight=(Math.min(n,m)+1)*100;
+  function weight(x,y){
+    if(x.text===y.text)return x.substantive?exactWeight:1;
+    if(!x.unique.size||!y.unique.size)return 0;
+    let common=0, name;
+    for(const word of x.unique)if(y.unique.has(word)){common++;name=word;}
+    // One shared identifier can be enough for a call whose arguments changed.
+    if(common===1)return name.length>=3&&x.text.startsWith(name+'(')&&y.text.startsWith(name+'(')?60:0;
+    const overlap=2*common/(x.unique.size+y.unique.size);
+    return overlap>=0.55?Math.round(overlap*90):0;
+  }
+  // Maximum-weight monotone matching: a line can never cross another pair.
+  const stride=m+1, best=new Int32Array((n+1)*stride), paired=new Uint8Array(n*m);
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--){
+    const at=i*stride+j, skip=Math.max(best[at+stride],best[at+1]);
+    const score=weight(a[i],b[j]);
+    const match=score+best[at+stride+1];
+    if(score&&match>=skip){best[at]=match;paired[i*m+j]=1;}
+    else best[at]=skip;
+  }
+  const rows=[];
+  for(let i=0,j=0;i<n||j<m;){
+    if(i<n&&j<m&&paired[i*m+j])rows.push({old:left[i++],next:right[j++]});
+    else if(i<n&&(j===m||best[(i+1)*stride+j]>=best[i*stride+j+1]))rows.push({old:left[i++]});
+    else rows.push({next:right[j++]});
+  }
+  return rows;
+}
 // Keep UTF-16 offsets for DOM and editor selections, but never split a code point.
 export function inlineChanges(before,after,ignoreSpace=false) {
   const tokens=value=>{
